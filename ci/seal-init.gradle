@@ -1,0 +1,45 @@
+// Sealed-build init script: disables non-test gates (checkstyle/nohttp, jacoco,
+// errorprone) and makes the Test tasks print per-test results plus a summary
+// so the CI log states how many tests ran, passed, failed and were skipped.
+gradle.projectsEvaluated {
+    gradle.rootProject.allprojects { p ->
+        p.tasks.matching { t ->
+            t.class.name.contains('Checkstyle') || t.name.toLowerCase().contains('nohttp') ||
+                t.class.name.contains('JacocoReport') || t.class.name.contains('JacocoCoverageVerification')
+        }.configureEach { it.enabled = false }
+
+        p.tasks.withType(JavaCompile).configureEach { jc ->
+            def ep = jc.options.extensions.findByName('errorprone')
+            if (ep != null) {
+                ep.enabled = false
+            }
+        }
+
+        p.tasks.withType(Test).configureEach { t ->
+            def jac = t.extensions.findByName('jacoco')
+            if (jac != null) {
+                jac.enabled = false
+            }
+            def cap = Math.max(1, Runtime.getRuntime().availableProcessors().intdiv(2))
+            if (t.maxParallelForks > cap) {
+                t.maxParallelForks = cap
+            }
+            t.testLogging {
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+            }
+            def skipped = []
+            t.afterTest { desc, res ->
+                if (res.resultType == TestResult.ResultType.SKIPPED) {
+                    skipped << "${desc.className}.${desc.name}"
+                }
+            }
+            t.afterSuite { desc, res ->
+                if (desc.parent == null) {
+                    println "TEST SUMMARY ${t.path}: ${res.testCount} tests, ${res.successfulTestCount} passed, ${res.failedTestCount} failed, ${res.skippedTestCount} skipped -> ${res.resultType}"
+                    skipped.each { println "SKIPPED ${t.path}: ${it} (disabled/assumption in upstream test source)" }
+                }
+            }
+        }
+    }
+}

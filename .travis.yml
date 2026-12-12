@@ -1,3 +1,29 @@
 language: java
-jdk:
-  - openjdk8
+dist: jammy
+install: true
+
+before_install:
+  - curl -fsSL -o $HOME/jdk25.tar.gz "https://api.adoptium.net/v3/binary/version/jdk-25.0.1%2B8/linux/x64/jdk/hotspot/normal/eclipse?project=jdk"
+  - mkdir -p $HOME/jdk25 && tar -xzf $HOME/jdk25.tar.gz -C $HOME/jdk25 --strip-components=1
+  - export JAVA_HOME=$HOME/jdk25 PATH=$HOME/jdk25/bin:$PATH
+  - java -version
+  - curl -fsSL -o $HOME/bc-test-data.tar.gz https://codeload.github.com/bcgit/bc-test-data/tar.gz/refs/tags/r1rv85
+  - mkdir -p $TRAVIS_BUILD_DIR/../bc-test-data && tar -xzf $HOME/bc-test-data.tar.gz -C $TRAVIS_BUILD_DIR/../bc-test-data --strip-components=1 && rm $HOME/bc-test-data.tar.gz
+  - export BC_TEST_DATA_HOME=$(cd $TRAVIS_BUILD_DIR/../bc-test-data && pwd)
+
+jobs:
+  include:
+    - name: "core (non-pqc)"
+      env: SEAL_GRADLE_ARGS="-PexcludeTests=org.bouncycastle.pqc.* :core:test"
+    - name: "core (pqc)"
+      env: SEAL_GRADLE_ARGS=":core:test --tests org.bouncycastle.pqc.*"
+    - name: "prov"
+      env: SEAL_GRADLE_ARGS=":prov:test"
+    - name: "util + pkix"
+      env: SEAL_GRADLE_ARGS=":util:test :pkix:test"
+
+script:
+  - (while true; do echo "keepalive $(date +%T)"; sleep 300; done) & KEEPALIVE_PID=$!
+  - bash -c "set -o pipefail; ./gradlew --no-daemon --console=plain -s --init-script ci/seal-init.gradle $SEAL_GRADLE_ARGS 2>&1 | tee $HOME/test.log"
+  - kill $KEEPALIVE_PID
+  - grep "TEST SUMMARY" $HOME/test.log
